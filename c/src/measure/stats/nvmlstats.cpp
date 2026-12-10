@@ -2,6 +2,11 @@
 
 #include "../../abort.hpp"
 #include "../../logging.hpp"
+#if defined(_WINDOWS) || defined(_WIN32) || defined(WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#endif
 #include "../utils/osutils.hpp"
 #include "../utils/sharedlib.hpp"
 
