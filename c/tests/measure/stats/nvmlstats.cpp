@@ -8,12 +8,19 @@
 #include <dlfcn.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <vector>
 
 namespace {
 	constexpr unsigned long long MB = 1000 * 1000;
 	constexpr int64_t trackedPid = 4242;
 	constexpr unsigned otherPid = 777;
+
+	unsigned long long futureTimestamp() {
+		return std::chrono::duration_cast<std::chrono::microseconds>(
+				std::chrono::system_clock::now().time_since_epoch()
+		).count() + 1'000'000;
+	}
 
 	struct Fake {
 		void* lib = dlopen("libnvidia-ml.so.1", RTLD_NOW | RTLD_NOLOAD);
@@ -33,12 +40,25 @@ namespace {
 		}
 		void setProcessError(int err) { fn<void (*)(int)>("fake_nvml_set_process_error")(err); }
 		void setSampleError(int err) { fn<void (*)(int)>("fake_nvml_set_sample_error")(err); }
+		void setDeviceCount(unsigned count) { fn<void (*)(unsigned)>("fake_nvml_set_device_count")(count); }
+		void addDeviceSample(unsigned device, unsigned pid, unsigned long long timestamp, unsigned util) {
+			fn<void (*)(unsigned, unsigned, unsigned long long, unsigned)>("fake_nvml_add_sample_on_device")(
+					device, pid, timestamp, util
+			);
+		}
+		void setDeviceProcessError(unsigned device, int err) {
+			fn<void (*)(unsigned, int)>("fake_nvml_set_process_error_on_device")(device, err);
+		}
+		void setDeviceSampleError(unsigned device, int err) {
+			fn<void (*)(unsigned, int)>("fake_nvml_set_sample_error_on_device")(device, err);
+		}
 	};
 
 	struct Measured {
 		tirex::NVMLStats stats;
 		explicit Measured(int64_t pid = trackedPid) : stats(tirex::TrackingTarget{.pid = pid}) {
 			stats.requestMeasures({TIREX_GPU_USED_PROCESS_PERCENT, TIREX_GPU_VRAM_USED_PROCESS_MB});
+			stats.start();
 		}
 		const tirex::TimeSeries<unsigned>& series(tirexMeasure measure) {
 			static tirex::Stats current;
@@ -89,16 +109,17 @@ TEST_CASE("NVMLStats retries when more processes run than the initial buffer hol
 TEST_CASE("NVMLStats process utilization uses newest sample per pid, capped at 100", "[NVMLStats]") {
 	Fake fake;
 	fake.reset();
-	fake.addSample(trackedPid, 10, 20);
-	fake.addSample(trackedPid, 20, 60); // newest for the tracked pid wins
-	fake.addSample(otherPid, 20, 99);	// ignored
-
 	Measured m;
+	auto time = futureTimestamp();
+	fake.addSample(trackedPid, time, 20);
+	fake.addSample(trackedPid, time + 10, 60); // newest for the tracked pid wins
+	fake.addSample(otherPid, time + 10, 99);	// ignored
+
 	m.stats.step();
 	CHECK(m.util().maxValue() == 60);
 
 	// Values above 100% (e.g. summed over subprocesses) are capped
-	fake.addSample(trackedPid, 30, 250);
+	fake.addSample(trackedPid, time + 20, 250);
 	m.stats.step();
 	CHECK(m.util().maxValue() == 100);
 }
@@ -106,9 +127,8 @@ TEST_CASE("NVMLStats process utilization uses newest sample per pid, capped at 1
 TEST_CASE("NVMLStats does not reuse already seen utilization samples", "[NVMLStats]") {
 	Fake fake;
 	fake.reset();
-	fake.addSample(trackedPid, 10, 80);
-
 	Measured m;
+	fake.addSample(trackedPid, futureTimestamp(), 80);
 	m.stats.step();
 	m.stats.step(); // no new samples: the GPU was idle for the tracked process
 	auto [timepoints, values] = m.util().timeseries();
@@ -129,4 +149,64 @@ TEST_CASE("NVMLStats records nothing when the process queries fail", "[NVMLStats
 	m.stats.step();
 	CHECK(m.vram().size() == 0);
 	CHECK(m.util().size() == 0);
+}
+
+TEST_CASE("NVMLStats ignores utilization history before tracking starts", "[NVMLStats]") {
+	Fake fake;
+	fake.reset();
+	fake.addSample(trackedPid, 1, 100);
+	Measured m;
+	m.stats.step();
+	CHECK(m.util().maxValue() == 0);
+	fake.addSample(trackedPid, futureTimestamp(), 20);
+	m.stats.step();
+	CHECK(m.util().maxValue() == 20);
+}
+
+TEST_CASE("NVMLStats keeps separate utilization cursors per device", "[NVMLStats]") {
+	Fake fake;
+	fake.reset();
+	fake.setDeviceCount(2);
+	Measured m;
+	auto time = futureTimestamp();
+	fake.addDeviceSample(0, trackedPid, time, 10);
+	fake.addDeviceSample(1, trackedPid, time + 20, 30);
+	m.stats.step();
+	fake.addDeviceSample(0, trackedPid, time + 10, 80);
+	m.stats.step();
+	auto [timepoints, values] = m.util().timeseries();
+	(void)timepoints;
+	REQUIRE(values.size() == 2);
+	CHECK(values[0] == 30);
+	CHECK(values[1] == 80);
+}
+
+TEST_CASE("NVMLStats rejects partial multi-device process aggregates", "[NVMLStats]") {
+	for (unsigned failedDevice : {0u, 1u}) {
+		Fake fake;
+		fake.reset();
+		fake.setDeviceCount(2);
+		fake.setDeviceProcessError(failedDevice, NVML_ERROR_NOT_SUPPORTED);
+		fake.setDeviceSampleError(failedDevice, NVML_ERROR_NOT_SUPPORTED);
+		Measured m;
+		m.stats.step();
+		CHECK(m.vram().size() == 0);
+		CHECK(m.util().size() == 0);
+		fake.setDeviceProcessError(failedDevice, NVML_SUCCESS);
+		fake.setDeviceSampleError(failedDevice, NVML_SUCCESS);
+		m.stats.step();
+		CHECK(m.vram().size() == 1);
+		CHECK(m.util().size() == 1);
+	}
+}
+
+TEST_CASE("NVMLStats skips process queries for system-only measures", "[NVMLStats]") {
+	Fake fake;
+	fake.reset();
+	tirex::NVMLStats stats{tirex::TrackingTarget{.pid = trackedPid, .trackSubprocesses = true}};
+	stats.requestMeasures({TIREX_GPU_USED_SYSTEM_PERCENT});
+	stats.start();
+	stats.step();
+	CHECK(fake.fn<unsigned (*)()>("fake_nvml_process_calls")() == 0);
+	CHECK(fake.fn<unsigned (*)()>("fake_nvml_sample_calls")() == 0);
 }

@@ -4,6 +4,7 @@
 #include "../timeseries.hpp"
 #include "provider.hpp"
 
+#include <unordered_map>
 #include <vector>
 
 using nvmlDevice_t = struct nvmlDevice_st*;
@@ -18,7 +19,7 @@ namespace tirex {
 			TimeSeries<unsigned> vramUsageProcess{300, TIREX_AGG_MAX}; /** \todo make agg configurable */
 			TimeSeries<unsigned> utilizationTotal{300, TIREX_AGG_MAX}; /** \todo make agg configurable */
 			TimeSeries<unsigned> utilizationProcess{300, TIREX_AGG_MAX}; /** \todo make agg configurable */
-			unsigned long long lastSeenProcessSampleTimestamp = 0;
+			std::unordered_map<nvmlDevice_t, unsigned long long> lastSeenProcessSampleTimestamps;
 		} nvml;
 		TrackingTarget target;
 
@@ -29,6 +30,7 @@ namespace tirex {
 		explicit NVMLStats(const TrackingTarget& target = {});
 
 		std::set<tirexMeasure> providedMeasures() noexcept override;
+		void start() override;
 		void step() override;
 		void stepProcess();
 		Stats getStats() override;

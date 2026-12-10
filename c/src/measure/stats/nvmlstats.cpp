@@ -13,6 +13,7 @@
 #include <nvml/nvml.h>
 
 #include <algorithm>
+#include <chrono>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -162,6 +163,14 @@ NVMLStats::NVMLStats(const TrackingTarget& target) : nvml({.supported = initNVML
 	}
 }
 
+void NVMLStats::start() {
+	const auto cutoff = std::chrono::duration_cast<std::chrono::microseconds>(
+			std::chrono::system_clock::now().time_since_epoch()
+	).count();
+	for (auto device : nvml.devices)
+		nvml.lastSeenProcessSampleTimestamps[device] = static_cast<unsigned long long>(cutoff);
+}
+
 void NVMLStats::step() {
 	if (!nvml.supported)
 		return;
@@ -232,8 +241,8 @@ void NVMLStats::stepProcess() {
 
 	unsigned long long vramBytes = 0;
 	unsigned utilization = 0;
-	bool vramQueried = false, utilQueried = false;
-	unsigned long long newestSample = nvml.lastSeenProcessSampleTimestamp;
+	bool vramQueried = ::nvml.deviceGetComputeRunningProcesses && !nvml.devices.empty();
+	bool utilQueried = ::nvml.deviceGetProcessUtilization && !nvml.devices.empty();
 
 	for (auto device : nvml.devices) {
 		if (::nvml.deviceGetComputeRunningProcesses) {
@@ -247,42 +256,42 @@ void NVMLStats::stepProcess() {
 					infos.resize(std::max<size_t>(count, infos.size()) + 4);
 			} while (ret == NVML_ERROR_INSUFFICIENT_SIZE);
 			if (ret == NVML_SUCCESS) {
-				vramQueried = true;
 				for (unsigned int i = 0; i < count; ++i)
 					if (tracked.contains(infos[i].pid) && infos[i].usedGpuMemory != static_cast<unsigned long long>(NVML_VALUE_NOT_AVAILABLE))
 						vramBytes += infos[i].usedGpuMemory;
 			} else {
+				vramQueried = false;
 				logProcessQueryErrorOnce("per-process GPU memory", ret);
 			}
 		}
 
 		if (::nvml.deviceGetProcessUtilization) {
+			auto& lastSeen = nvml.lastSeenProcessSampleTimestamps[device];
 			unsigned int count = 0;
-			nvmlReturn_t ret = ::nvml.deviceGetProcessUtilization(device, nullptr, &count, nvml.lastSeenProcessSampleTimestamp);
+			nvmlReturn_t ret = ::nvml.deviceGetProcessUtilization(device, nullptr, &count, lastSeen);
 			if (ret == NVML_ERROR_NOT_FOUND) { // No samples since the last call: the GPU was idle
-				utilQueried = true;
 				continue;
 			}
 			if (ret != NVML_ERROR_INSUFFICIENT_SIZE && ret != NVML_SUCCESS) {
+				utilQueried = false;
 				logProcessQueryErrorOnce("per-process GPU utilization", ret);
 				continue;
 			}
 			std::vector<nvmlProcessUtilizationSample_t> samples(count + 4);
 			count = static_cast<unsigned int>(samples.size());
-			ret = ::nvml.deviceGetProcessUtilization(device, samples.data(), &count, nvml.lastSeenProcessSampleTimestamp);
+			ret = ::nvml.deviceGetProcessUtilization(device, samples.data(), &count, lastSeen);
 			if (ret == NVML_ERROR_NOT_FOUND) {
-				utilQueried = true;
 				continue;
 			}
 			if (ret != NVML_SUCCESS) {
+				utilQueried = false;
 				logProcessQueryErrorOnce("per-process GPU utilization", ret);
 				continue;
 			}
-			utilQueried = true;
 			// Several samples may exist per process; use the newest one of each tracked process
 			std::unordered_map<unsigned, nvmlProcessUtilizationSample_t> latest;
 			for (unsigned int i = 0; i < count; ++i) {
-				newestSample = std::max(newestSample, samples[i].timeStamp);
+				lastSeen = std::max(lastSeen, samples[i].timeStamp);
 				if (!tracked.contains(samples[i].pid))
 					continue;
 				if (auto it = latest.find(samples[i].pid); it == latest.end() || it->second.timeStamp < samples[i].timeStamp)
@@ -294,8 +303,6 @@ void NVMLStats::stepProcess() {
 			utilization = std::max(utilization, std::min(deviceUtil, 100u));
 		}
 	}
-	nvml.lastSeenProcessSampleTimestamp = newestSample;
-
 	if (vramQueried)
 		nvml.vramUsageProcess.addValue(static_cast<unsigned>(vramBytes / 1000 / 1000));
 	if (utilQueried)
