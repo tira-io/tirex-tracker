@@ -50,6 +50,6 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
 	add_test(NAME tirextrackernvmltest COMMAND nvml_tests)
 	set_tests_properties(tirextrackernvmltest PROPERTIES
-		ENVIRONMENT "LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake_nvml"
+		ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:fake_nvml>"
 	)
 endif()
