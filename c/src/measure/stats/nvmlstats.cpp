@@ -207,7 +207,7 @@ std::vector<int64_t> NVMLStats::trackedPids() const {
 
 /** @brief Logs an error only the first time it is encountered (step() runs in a tight loop). */
 static void logProcessQueryErrorOnce(const char* what, nvmlReturn_t ret) {
-	static std::unordered_set<std::string> logged;
+	static thread_local std::unordered_set<std::string> logged;
 	if (logged.insert(what).second)
 		tirex::log::warn("gpustats", "Could not fetch {}: {}", what, ::nvml.errorString(ret));
 }
