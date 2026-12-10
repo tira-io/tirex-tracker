@@ -17,6 +17,7 @@ namespace {
 		nvmlReturn_t samplesError = NVML_SUCCESS;
 		unsigned processCalls = 0;
 		unsigned sampleCalls = 0;
+		unsigned sampleGrowths = 0;
 	};
 	struct {
 		std::array<Device, 2> devices;
@@ -59,6 +60,7 @@ FAKE_EXPORT void fake_nvml_set_process_error(int err) { fake_nvml_set_process_er
 FAKE_EXPORT void fake_nvml_set_sample_error(int err) { fake_nvml_set_sample_error_on_device(0, err); }
 FAKE_EXPORT unsigned fake_nvml_process_calls() { return state.devices[0].processCalls; }
 FAKE_EXPORT unsigned fake_nvml_sample_calls() { return state.devices[0].sampleCalls; }
+FAKE_EXPORT void fake_nvml_grow_samples_on_fetch(unsigned times) { state.devices[0].sampleGrowths = times; }
 
 FAKE_EXPORT nvmlReturn_t nvmlInit_v2() { return NVML_SUCCESS; }
 FAKE_EXPORT const char* nvmlErrorString(nvmlReturn_t) { return "fake error"; }
@@ -122,6 +124,15 @@ FAKE_EXPORT nvmlReturn_t nvmlDeviceGetProcessUtilization(
 	++state.sampleCalls;
 	if (state.samplesError != NVML_SUCCESS)
 		return state.samplesError;
+	if (samples && state.sampleGrowths && !state.samples.empty()) {
+		--state.sampleGrowths;
+		auto sample = state.samples.back();
+		for (unsigned i = 0; i < 6; ++i) {
+			++sample.timeStamp;
+			sample.smUtil = 75;
+			state.samples.push_back(sample);
+		}
+	}
 	std::vector<nvmlProcessUtilizationSample_t> fresh;
 	std::copy_if(state.samples.begin(), state.samples.end(), std::back_inserter(fresh), [&](const auto& s) {
 		return s.timeStamp > lastSeen;

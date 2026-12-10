@@ -138,6 +138,23 @@ TEST_CASE("NVMLStats does not reuse already seen utilization samples", "[NVMLSta
 	CHECK(values[1] == 0);
 }
 
+TEST_CASE("NVMLStats retries when utilization samples grow during fetch", "[NVMLStats]") {
+	Fake fake;
+	fake.reset();
+	Measured m;
+	fake.addSample(trackedPid, futureTimestamp(), 20);
+	fake.fn<void (*)(unsigned)>("fake_nvml_grow_samples_on_fetch")(2);
+	m.stats.step();
+	REQUIRE(m.util().size() == 1);
+	CHECK(m.util().maxValue() == 75);
+	CHECK(fake.fn<unsigned (*)()>("fake_nvml_sample_calls")() == 4);
+	m.stats.step();
+	auto [timepoints, values] = m.util().timeseries();
+	(void)timepoints;
+	REQUIRE(values.size() == 2);
+	CHECK(values[1] == 0);
+}
+
 TEST_CASE("NVMLStats records nothing when the process queries fail", "[NVMLStats]") {
 	Fake fake;
 	fake.reset();
@@ -179,6 +196,23 @@ TEST_CASE("NVMLStats keeps separate utilization cursors per device", "[NVMLStats
 	REQUIRE(values.size() == 2);
 	CHECK(values[0] == 30);
 	CHECK(values[1] == 80);
+}
+
+TEST_CASE("NVMLStats preserves a failed device's utilization cursor", "[NVMLStats]") {
+	Fake fake;
+	fake.reset();
+	fake.setDeviceCount(2);
+	Measured m;
+	auto time = futureTimestamp();
+	fake.addDeviceSample(0, trackedPid, time + 20, 10);
+	fake.addDeviceSample(1, trackedPid, time + 10, 80);
+	fake.setDeviceSampleError(1, NVML_ERROR_NOT_SUPPORTED);
+	m.stats.step();
+	CHECK(m.util().size() == 0);
+	fake.setDeviceSampleError(1, NVML_SUCCESS);
+	m.stats.step();
+	REQUIRE(m.util().size() == 1);
+	CHECK(m.util().maxValue() == 80);
 }
 
 TEST_CASE("NVMLStats rejects partial multi-device process aggregates", "[NVMLStats]") {

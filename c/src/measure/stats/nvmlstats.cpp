@@ -278,8 +278,12 @@ void NVMLStats::stepProcess() {
 				continue;
 			}
 			std::vector<nvmlProcessUtilizationSample_t> samples(count + 4);
-			count = static_cast<unsigned int>(samples.size());
-			ret = ::nvml.deviceGetProcessUtilization(device, samples.data(), &count, lastSeen);
+			do {
+				count = static_cast<unsigned int>(samples.size());
+				ret = ::nvml.deviceGetProcessUtilization(device, samples.data(), &count, lastSeen);
+				if (ret == NVML_ERROR_INSUFFICIENT_SIZE)
+					samples.resize(std::max<size_t>(count, samples.size()) + 4);
+			} while (ret == NVML_ERROR_INSUFFICIENT_SIZE);
 			if (ret == NVML_ERROR_NOT_FOUND) {
 				continue;
 			}
