@@ -219,7 +219,8 @@ static void logProcessQueryErrorOnce(const char* what, nvmlReturn_t ret) {
  * Only compute processes are considered for VRAM.
  */
 void NVMLStats::stepProcess() {
-	if (!::nvml.deviceGetComputeRunningProcesses && !::nvml.deviceGetProcessUtilization)
+	if ((!enabled.contains(TIREX_GPU_USED_PROCESS_PERCENT) && !enabled.contains(TIREX_GPU_VRAM_USED_PROCESS_MB)) ||
+		(!::nvml.deviceGetComputeRunningProcesses && !::nvml.deviceGetProcessUtilization))
 		return;
 	const auto pids = trackedPids();
 	const std::unordered_set<unsigned> tracked(pids.begin(), pids.end());
