@@ -32,7 +32,7 @@ const std::map<std::string, tirex::ProviderEntry> tirex::providers{
 		 {[](const TrackingTarget& target) { return std::make_unique<GitStats>(target); }, GitStats::measures,
 		  GitStats::version, GitStats::description}},
 		{"gpu",
-		 {[](const TrackingTarget&) { return std::make_unique<NVMLStats>(); }, NVMLStats::measures, NVMLStats::version,
+		 {[](const TrackingTarget& target) { return std::make_unique<NVMLStats>(target); }, NVMLStats::measures, NVMLStats::version,
 		  NVMLStats::description}},
 		{"temperature",
 		 {[](const TrackingTarget&) { return std::make_unique<TemperatureStats>(); }, TemperatureStats::measures,

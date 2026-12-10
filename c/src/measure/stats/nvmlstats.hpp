@@ -4,6 +4,8 @@
 #include "../timeseries.hpp"
 #include "provider.hpp"
 
+#include <vector>
+
 using nvmlDevice_t = struct nvmlDevice_st*;
 
 namespace tirex {
@@ -15,13 +17,20 @@ namespace tirex {
 			TimeSeries<unsigned> vramUsageTotal{300, TIREX_AGG_MAX};   /** \todo make agg configurable */
 			TimeSeries<unsigned> vramUsageProcess{300, TIREX_AGG_MAX}; /** \todo make agg configurable */
 			TimeSeries<unsigned> utilizationTotal{300, TIREX_AGG_MAX}; /** \todo make agg configurable */
+			TimeSeries<unsigned> utilizationProcess{300, TIREX_AGG_MAX}; /** \todo make agg configurable */
+			unsigned long long lastSeenProcessSampleTimestamp = 0;
 		} nvml;
+		TrackingTarget target;
+
+		/** @brief The PIDs of the tracked process (and its subprocesses if requested) as of now. */
+		std::vector<int64_t> trackedPids() const;
 
 	public:
-		NVMLStats();
+		explicit NVMLStats(const TrackingTarget& target = {});
 
 		std::set<tirexMeasure> providedMeasures() noexcept override;
 		void step() override;
+		void stepProcess();
 		Stats getStats() override;
 		Stats getInfo() override;
 

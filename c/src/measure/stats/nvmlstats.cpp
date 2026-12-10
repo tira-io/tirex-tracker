@@ -2,9 +2,21 @@
 
 #include "../../abort.hpp"
 #include "../../logging.hpp"
+#include "../utils/osutils.hpp"
 #include "../utils/sharedlib.hpp"
 
 #include <nvml/nvml.h>
+
+#include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#if defined(__linux__) || defined(__APPLE__)
+#include <unistd.h>
+#elif defined(_WINDOWS) || defined(_WIN32) || defined(WIN32)
+#include <windows.h>
+#endif
 
 using namespace std::literals;
 
@@ -47,15 +59,16 @@ public:
 	using DEVICE_GET_MEMORY_INFO = nvmlReturn_t (*)(nvmlDevice_t device, nvmlMemory_t* memory);
 	DEVICE_GET_MEMORY_INFO deviceGetMemoryInfo = load<DEVICE_GET_MEMORY_INFO>({"nvmlDeviceGetMemoryInfo"});
 
-	// nvmlDeviceGetProcessUtilization
+	using DEVICE_GET_COMPUTE_RUNNING_PROCESSES = nvmlReturn_t (*)(nvmlDevice_t device, unsigned int* infoCount, nvmlProcessInfo_t* infos);
+	DEVICE_GET_COMPUTE_RUNNING_PROCESSES deviceGetComputeRunningProcesses =
+			load<DEVICE_GET_COMPUTE_RUNNING_PROCESSES>({"nvmlDeviceGetComputeRunningProcesses_v3"});
 
-	// using DEVICE_GET_COMPUTE_RUNNING_PROCESSES =	nvmlReturn_t (*)(nvmlDevice_t device, unsigned int* infoCount, nvmlProcessInfo_t* infos);
-	// DEVICE_GET_COMPUTE_RUNNING_PROCESSES deviceGetComputeRunningProcesses = oad<DEVICE_GET_COMPUTE_RUNNING_PROCESSES>({"nvmlDeviceGetComputeRunningProcesses_v3"});
-
-	using DEVICE_GET_RUNNING_PROCESS_DETAIL_LIST =
-			nvmlReturn_t (*)(nvmlDevice_t device, nvmlProcessDetailList_t* plist);
-	DEVICE_GET_RUNNING_PROCESS_DETAIL_LIST deviceGetRunningProcessDetailList =
-			load<DEVICE_GET_RUNNING_PROCESS_DETAIL_LIST>({"nvmlDeviceGetRunningProcessDetailList"});
+	using DEVICE_GET_PROCESS_UTILIZATION = nvmlReturn_t (*)(
+			nvmlDevice_t device, nvmlProcessUtilizationSample_t* utilization, unsigned int* processSamplesCount,
+			unsigned long long lastSeenTimeStamp
+	);
+	DEVICE_GET_PROCESS_UTILIZATION deviceGetProcessUtilization =
+			load<DEVICE_GET_PROCESS_UTILIZATION>({"nvmlDeviceGetProcessUtilization"});
 
 #if defined(__linux__)
 	NVMLLib() : tirex::utils::SharedLib("libnvidia-ml.so.1") {}
@@ -112,7 +125,7 @@ static bool initNVML() {
 	return false;
 }
 
-NVMLStats::NVMLStats() : nvml({.supported = initNVML(), .devices = {}}) {
+NVMLStats::NVMLStats(const TrackingTarget& target) : nvml({.supported = initNVML(), .devices = {}}), target(target) {
 	if (!nvml.supported)
 		return;
 	unsigned int count;
@@ -177,29 +190,110 @@ void NVMLStats::step() {
 		}
 	}
 
-	/*unsigned int processCount;
+	stepProcess();
+}
+
+std::vector<int64_t> NVMLStats::trackedPids() const {
+	if (target.trackSubprocesses)
+		return tirex::utils::discoverProcessTree(target.pid);
+	if (target.pid != TIREX_PID_SELF)
+		return {target.pid};
+#if defined(_WINDOWS) || defined(_WIN32) || defined(WIN32)
+	return {static_cast<int64_t>(GetCurrentProcessId())};
+#else
+	return {static_cast<int64_t>(getpid())};
+#endif
+}
+
+/** @brief Logs an error only the first time it is encountered (step() runs in a tight loop). */
+static void logProcessQueryErrorOnce(const char* what, nvmlReturn_t ret) {
+	static std::unordered_set<std::string> logged;
+	if (logged.insert(what).second)
+		tirex::log::warn("gpustats", "Could not fetch {}: {}", what, ::nvml.errorString(ret));
+}
+
+/**
+ * @brief Collects VRAM and utilization of the tracked processes.
+ * @details NVML reports PIDs as seen from the host's PID namespace. Inside a container with its own PID namespace the
+ * tracked PIDs therefore don't match and the process measures stay at 0 (the system-wide measures remain valid).
+ * Only compute processes are considered for VRAM.
+ */
+void NVMLStats::stepProcess() {
+	if (!::nvml.deviceGetComputeRunningProcesses && !::nvml.deviceGetProcessUtilization)
+		return;
+	const auto pids = trackedPids();
+	const std::unordered_set<unsigned> tracked(pids.begin(), pids.end());
+
+	unsigned long long vramBytes = 0;
+	unsigned utilization = 0;
+	bool vramQueried = false, utilQueried = false;
+	unsigned long long newestSample = nvml.lastSeenProcessSampleTimestamp;
+
 	for (auto device : nvml.devices) {
-		// Get the list of running processes
-		nvmlProcessDetailList_t list;
-		list.version = nvmlProcessDetailList_v1;
-		list.numProcArrayEntries = 0;
-		list.procArray = nullptr;
-		auto result = ::nvml.deviceGetRunningProcessDetailList(device, &list);
-		if (result == NVML_SUCCESS) {
-			std::cout << "No processes running on GPU" << std::endl;
-			continue;
-		} else if (result == NVML_ERROR_INSUFFICIENT_SIZE) {
-			std::vector<nvmlProcessDetail_v1_t> buf;
-			buf.resize(list.numProcArrayEntries);
-			list.procArray = buf.data();
-			result = ::nvml.deviceGetRunningProcessDetailList(device, &list);
-			for (auto element : buf) {
-				std::cout << "PID: " << element.pid << " Mem: " << element.usedGpuMemory << std::endl;
+		if (::nvml.deviceGetComputeRunningProcesses) {
+			std::vector<nvmlProcessInfo_t> infos(8);
+			nvmlReturn_t ret;
+			unsigned int count;
+			do { // The list may grow between the size query and the fetch, so retry
+				count = static_cast<unsigned int>(infos.size());
+				ret = ::nvml.deviceGetComputeRunningProcesses(device, &count, infos.data());
+				if (ret == NVML_ERROR_INSUFFICIENT_SIZE)
+					infos.resize(std::max<size_t>(count, infos.size()) + 4);
+			} while (ret == NVML_ERROR_INSUFFICIENT_SIZE);
+			if (ret == NVML_SUCCESS) {
+				vramQueried = true;
+				for (unsigned int i = 0; i < count; ++i)
+					if (tracked.contains(infos[i].pid) && infos[i].usedGpuMemory != static_cast<unsigned long long>(NVML_VALUE_NOT_AVAILABLE))
+						vramBytes += infos[i].usedGpuMemory;
+			} else {
+				logProcessQueryErrorOnce("per-process GPU memory", ret);
 			}
-		} else {
-			std::cout << "Error: " << ::nvml.errorString(result) << std::endl;
 		}
-	}*/
+
+		if (::nvml.deviceGetProcessUtilization) {
+			unsigned int count = 0;
+			nvmlReturn_t ret = ::nvml.deviceGetProcessUtilization(device, nullptr, &count, nvml.lastSeenProcessSampleTimestamp);
+			if (ret == NVML_ERROR_NOT_FOUND) { // No samples since the last call: the GPU was idle
+				utilQueried = true;
+				continue;
+			}
+			if (ret != NVML_ERROR_INSUFFICIENT_SIZE && ret != NVML_SUCCESS) {
+				logProcessQueryErrorOnce("per-process GPU utilization", ret);
+				continue;
+			}
+			std::vector<nvmlProcessUtilizationSample_t> samples(count + 4);
+			count = static_cast<unsigned int>(samples.size());
+			ret = ::nvml.deviceGetProcessUtilization(device, samples.data(), &count, nvml.lastSeenProcessSampleTimestamp);
+			if (ret == NVML_ERROR_NOT_FOUND) {
+				utilQueried = true;
+				continue;
+			}
+			if (ret != NVML_SUCCESS) {
+				logProcessQueryErrorOnce("per-process GPU utilization", ret);
+				continue;
+			}
+			utilQueried = true;
+			// Several samples may exist per process; use the newest one of each tracked process
+			std::unordered_map<unsigned, nvmlProcessUtilizationSample_t> latest;
+			for (unsigned int i = 0; i < count; ++i) {
+				newestSample = std::max(newestSample, samples[i].timeStamp);
+				if (!tracked.contains(samples[i].pid))
+					continue;
+				if (auto it = latest.find(samples[i].pid); it == latest.end() || it->second.timeStamp < samples[i].timeStamp)
+					latest[samples[i].pid] = samples[i];
+			}
+			unsigned deviceUtil = 0;
+			for (const auto& [_, sample] : latest)
+				deviceUtil += sample.smUtil;
+			utilization = std::max(utilization, std::min(deviceUtil, 100u));
+		}
+	}
+	nvml.lastSeenProcessSampleTimestamp = newestSample;
+
+	if (vramQueried)
+		nvml.vramUsageProcess.addValue(static_cast<unsigned>(vramBytes / 1000 / 1000));
+	if (utilQueried)
+		nvml.utilizationProcess.addValue(utilization);
 }
 
 std::set<tirexMeasure> NVMLStats::providedMeasures() noexcept {
@@ -211,9 +305,9 @@ std::set<tirexMeasure> NVMLStats::providedMeasures() noexcept {
 Stats NVMLStats::getStats() {
 	if (nvml.supported) {
 		return makeFilteredStats(
-				enabled, std::pair{TIREX_GPU_USED_PROCESS_PERCENT, "TODO"s},
+				enabled, std::pair{TIREX_GPU_USED_PROCESS_PERCENT, std::cref(nvml.utilizationProcess)},
 				std::pair{TIREX_GPU_USED_SYSTEM_PERCENT, std::cref(nvml.utilizationTotal)},
-				std::pair{TIREX_GPU_VRAM_USED_PROCESS_MB, "TODO"s},
+				std::pair{TIREX_GPU_VRAM_USED_PROCESS_MB, std::cref(nvml.vramUsageProcess)},
 				std::pair{TIREX_GPU_VRAM_USED_SYSTEM_MB, std::cref(nvml.vramUsageTotal)}
 		);
 	} else {
