@@ -7,6 +7,9 @@
 #include <dlfcn.h>
 #elif defined(_WINDOWS) || defined(_WIN32) || defined(WIN32)
 #define NOGDI // Otherwise we get problems with logging
+#ifndef NOMINMAX
+#define NOMINMAX // Otherwise the min/max macros break std::min/std::max
+#endif
 #include <windows.h>
 #else
 #error "Unsupported OS"

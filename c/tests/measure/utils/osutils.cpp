@@ -37,7 +37,8 @@ namespace {
 } // namespace
 
 TEST_CASE("discoverProcessTree resolves TIREX_PID_SELF to the calling process", "[TrackingTarget]") {
-	auto tree = tirex::utils::discoverProcessTree(TIREX_PID_SELF);
+	std::vector<int64_t> tree;
+	tirex::utils::discoverProcessTree(TIREX_PID_SELF, tree);
 	CHECK(std::find(tree.begin(), tree.end(), static_cast<int64_t>(getpid())) != tree.end());
 }
 
@@ -61,7 +62,8 @@ TEST_CASE("discoverProcessTree includes direct children", "[TrackingTarget]") {
 	// Give both children a moment to show up under /proc before scanning.
 	std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
-	auto tree = tirex::utils::discoverProcessTree(getpid());
+	std::vector<int64_t> tree;
+	tirex::utils::discoverProcessTree(getpid(), tree);
 	CHECK_THAT(
 			tree, UnorderedRangeEquals(std::vector<int64_t>{
 						  static_cast<int64_t>(getpid()), static_cast<int64_t>(child1), static_cast<int64_t>(child2)
@@ -103,7 +105,8 @@ TEST_CASE("discoverProcessTree includes transitively spawned grandchildren", "[T
 
 	std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
-	auto tree = tirex::utils::discoverProcessTree(getpid());
+	std::vector<int64_t> tree;
+	tirex::utils::discoverProcessTree(getpid(), tree);
 	CHECK_THAT(
 			tree, UnorderedRangeEquals(std::vector<int64_t>{
 						  static_cast<int64_t>(getpid()), static_cast<int64_t>(child), static_cast<int64_t>(grandchild)
@@ -134,7 +137,8 @@ TEST_CASE(
 	// Give the child's extra threads time to start (and thus show up under /proc) before scanning.
 	std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
-	auto tree = tirex::utils::discoverProcessTree(getpid());
+	std::vector<int64_t> tree;
+	tirex::utils::discoverProcessTree(getpid(), tree);
 	CHECK_THAT(
 			tree,
 			UnorderedRangeEquals(std::vector<int64_t>{static_cast<int64_t>(getpid()), static_cast<int64_t>(child)})
@@ -149,7 +153,8 @@ TEST_CASE("discoverProcessTree of a vanished pid returns just that pid", "[Track
 	int status;
 	REQUIRE(waitpid(child, &status, 0) == child); // Fully reaped: `child` is now a PID no process holds.
 
-	auto tree = tirex::utils::discoverProcessTree(child);
+	std::vector<int64_t> tree;
+	tirex::utils::discoverProcessTree(child, tree);
 	CHECK_THAT(tree, UnorderedRangeEquals(std::vector<int64_t>{static_cast<int64_t>(child)}));
 }
 

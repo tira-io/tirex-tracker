@@ -36,20 +36,18 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
 		OUTPUT_NAME nvidia-ml
 		VERSION 1
 		SOVERSION 1
-		LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fake_nvml
-		CXX_VISIBILITY_PRESET hidden
+		CXX_VISIBILITY_PRESET default
+		WINDOWS_EXPORT_ALL_SYMBOLS ON
 	)
 	target_include_directories(fake_nvml PRIVATE ${nvml_SOURCE_DIR}/gen/)
-	target_compile_features(fake_nvml PRIVATE cxx_std_20)
 
 	add_executable(nvml_tests measure/stats/nvmlstats.cpp)
-	target_link_libraries(nvml_tests PRIVATE Catch2::Catch2WithMain tirex::tracker libgit2 libgit2package zip ${CMAKE_DL_LIBS})
+	target_link_libraries(nvml_tests PRIVATE Catch2::Catch2WithMain tirex::tracker ${CMAKE_DL_LIBS})
 	target_include_directories(nvml_tests PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../src ${nvml_SOURCE_DIR}/gen/)
-	target_compile_features(nvml_tests PRIVATE cxx_std_20)
 	add_dependencies(nvml_tests fake_nvml)
 
 	add_test(NAME tirextrackernvmltest COMMAND nvml_tests)
 	set_tests_properties(tirextrackernvmltest PROPERTIES
-		ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:fake_nvml>"
+		ENVIRONMENT_MODIFICATION "LD_LIBRARY_PATH=path_list_prepend:$<TARGET_FILE_DIR:fake_nvml>"
 	)
 endif()

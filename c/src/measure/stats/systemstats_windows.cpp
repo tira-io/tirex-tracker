@@ -275,7 +275,8 @@ unsigned SystemStats::getTreeCPUUtilization() {
 
 	size_t totalPercent = 0;
 	std::unordered_map<int64_t, ULONGLONG> newState;
-	for (int64_t member : tirex::utils::discoverProcessTree(static_cast<int64_t>(GetProcessId(pid)))) {
+	tirex::utils::discoverProcessTree(static_cast<int64_t>(GetProcessId(pid)), treeBuffer);
+	for (int64_t member : treeBuffer) {
 		auto ticks = readProcessCpuTicks(member);
 		if (!ticks)
 			continue; // Vanished mid-scan, or couldn't be opened (e.g. a privileged process); excluded this tick.
@@ -294,7 +295,8 @@ unsigned SystemStats::getTreeCPUUtilization() {
 
 unsigned SystemStats::getTreeRAMUsageKB() {
 	std::uint64_t totalBytes = 0;
-	for (int64_t member : tirex::utils::discoverProcessTree(static_cast<int64_t>(GetProcessId(pid)))) {
+	tirex::utils::discoverProcessTree(static_cast<int64_t>(GetProcessId(pid)), treeBuffer);
+	for (int64_t member : treeBuffer) {
 		if (auto priv = readProcessPrivateUsage(member))
 			totalBytes += *priv;
 		// Else: vanished mid-scan, or couldn't be opened (e.g. a privileged process); excluded from this tick.

@@ -81,7 +81,8 @@ unsigned SystemStats::getTreeCPUUtilization() {
 
 	unsigned totalPercent = 0;
 	std::unordered_map<int64_t, size_t> newState;
-	for (int64_t member : tirex::utils::discoverProcessTree(pid)) {
+	tirex::utils::discoverProcessTree(pid, treeBuffer);
+	for (int64_t member : treeBuffer) {
 		auto ticks = readProcessCpuTicks(member);
 		if (!ticks)
 			continue; // Vanished mid-scan or otherwise unreadable; simply excluded from this tick's total.
@@ -189,7 +190,8 @@ namespace {
 
 unsigned SystemStats::getTreeRAMUsageKB() {
 	std::uint64_t totalBytes = 0;
-	for (int64_t member : tirex::utils::discoverProcessTree(pid)) {
+	tirex::utils::discoverProcessTree(pid, treeBuffer);
+	for (int64_t member : treeBuffer) {
 		if (auto footprint = readProcessPhysFootprint(member))
 			totalBytes += *footprint;
 		// Else: vanished mid-scan or otherwise uninspectable; simply excluded from this tick's total.

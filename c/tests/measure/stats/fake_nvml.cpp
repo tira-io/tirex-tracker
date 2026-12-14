@@ -7,8 +7,6 @@
 #include <cstring>
 #include <vector>
 
-#define FAKE_EXPORT extern "C" __attribute__((visibility("default")))
-
 namespace {
 	struct Device {
 		std::vector<nvmlProcessInfo_t> processes;
@@ -28,79 +26,80 @@ namespace {
 	}
 } // namespace
 
-FAKE_EXPORT void fake_nvml_reset() { state = {}; }
-FAKE_EXPORT void fake_nvml_set_device_count(unsigned count) { state.count = count; }
-FAKE_EXPORT void fake_nvml_add_process_on_device(unsigned device, unsigned pid, unsigned long long bytes) {
+extern "C" {
+void fake_nvml_reset() { state = {}; }
+void fake_nvml_set_device_count(unsigned count) { state.count = count; }
+void fake_nvml_add_process_on_device(unsigned device, unsigned pid, unsigned long long bytes) {
 	nvmlProcessInfo_t info{};
 	info.pid = pid;
 	info.usedGpuMemory = bytes;
 	state.devices[device].processes.push_back(info);
 }
-FAKE_EXPORT void fake_nvml_add_process(unsigned pid, unsigned long long bytes) {
+void fake_nvml_add_process(unsigned pid, unsigned long long bytes) {
 	fake_nvml_add_process_on_device(0, pid, bytes);
 }
-FAKE_EXPORT void fake_nvml_add_sample_on_device(unsigned device, unsigned pid, unsigned long long timestamp, unsigned smUtil) {
+void fake_nvml_add_sample_on_device(unsigned device, unsigned pid, unsigned long long timestamp, unsigned smUtil) {
 	nvmlProcessUtilizationSample_t sample{};
 	sample.pid = pid;
 	sample.timeStamp = timestamp;
 	sample.smUtil = smUtil;
 	state.devices[device].samples.push_back(sample);
 }
-FAKE_EXPORT void fake_nvml_add_sample(unsigned pid, unsigned long long timestamp, unsigned smUtil) {
+void fake_nvml_add_sample(unsigned pid, unsigned long long timestamp, unsigned smUtil) {
 	fake_nvml_add_sample_on_device(0, pid, timestamp, smUtil);
 }
-FAKE_EXPORT void fake_nvml_clear_samples() { state.devices[0].samples.clear(); }
-FAKE_EXPORT void fake_nvml_set_process_error_on_device(unsigned device, int err) {
+void fake_nvml_clear_samples() { state.devices[0].samples.clear(); }
+void fake_nvml_set_process_error_on_device(unsigned device, int err) {
 	state.devices[device].processesError = static_cast<nvmlReturn_t>(err);
 }
-FAKE_EXPORT void fake_nvml_set_sample_error_on_device(unsigned device, int err) {
+void fake_nvml_set_sample_error_on_device(unsigned device, int err) {
 	state.devices[device].samplesError = static_cast<nvmlReturn_t>(err);
 }
-FAKE_EXPORT void fake_nvml_set_process_error(int err) { fake_nvml_set_process_error_on_device(0, err); }
-FAKE_EXPORT void fake_nvml_set_sample_error(int err) { fake_nvml_set_sample_error_on_device(0, err); }
-FAKE_EXPORT unsigned fake_nvml_process_calls() { return state.devices[0].processCalls; }
-FAKE_EXPORT unsigned fake_nvml_sample_calls() { return state.devices[0].sampleCalls; }
-FAKE_EXPORT void fake_nvml_grow_samples_on_fetch(unsigned times) { state.devices[0].sampleGrowths = times; }
+void fake_nvml_set_process_error(int err) { fake_nvml_set_process_error_on_device(0, err); }
+void fake_nvml_set_sample_error(int err) { fake_nvml_set_sample_error_on_device(0, err); }
+unsigned fake_nvml_process_calls() { return state.devices[0].processCalls; }
+unsigned fake_nvml_sample_calls() { return state.devices[0].sampleCalls; }
+void fake_nvml_grow_samples_on_fetch(unsigned times) { state.devices[0].sampleGrowths = times; }
 
-FAKE_EXPORT nvmlReturn_t nvmlInit_v2() { return NVML_SUCCESS; }
-FAKE_EXPORT const char* nvmlErrorString(nvmlReturn_t) { return "fake error"; }
-FAKE_EXPORT nvmlReturn_t nvmlSystemGetDriverVersion(char* version, unsigned int length) {
+nvmlReturn_t nvmlInit_v2() { return NVML_SUCCESS; }
+const char* nvmlErrorString(nvmlReturn_t) { return "fake error"; }
+nvmlReturn_t nvmlSystemGetDriverVersion(char* version, unsigned int length) {
 	std::strncpy(version, "0.0.fake", length);
 	return NVML_SUCCESS;
 }
-FAKE_EXPORT nvmlReturn_t nvmlDeviceGetCount_v2(unsigned int* count) {
+nvmlReturn_t nvmlDeviceGetCount_v2(unsigned int* count) {
 	*count = state.count;
 	return NVML_SUCCESS;
 }
-FAKE_EXPORT nvmlReturn_t nvmlDeviceGetHandleByIndex_v2(unsigned int index, nvmlDevice_t* device) {
+nvmlReturn_t nvmlDeviceGetHandleByIndex_v2(unsigned int index, nvmlDevice_t* device) {
 	*device = reinterpret_cast<nvmlDevice_t>(static_cast<uintptr_t>(index) + 1);
 	return NVML_SUCCESS;
 }
-FAKE_EXPORT nvmlReturn_t nvmlDeviceGetArchitecture(nvmlDevice_t, nvmlDeviceArchitecture_t* arch) {
+nvmlReturn_t nvmlDeviceGetArchitecture(nvmlDevice_t, nvmlDeviceArchitecture_t* arch) {
 	*arch = NVML_DEVICE_ARCH_TURING;
 	return NVML_SUCCESS;
 }
-FAKE_EXPORT nvmlReturn_t nvmlDeviceGetName(nvmlDevice_t, char* name, unsigned int length) {
+nvmlReturn_t nvmlDeviceGetName(nvmlDevice_t, char* name, unsigned int length) {
 	std::strncpy(name, "Fake GPU", length);
 	return NVML_SUCCESS;
 }
-FAKE_EXPORT nvmlReturn_t nvmlDeviceGetNumGpuCores(nvmlDevice_t, unsigned int* cores) {
+nvmlReturn_t nvmlDeviceGetNumGpuCores(nvmlDevice_t, unsigned int* cores) {
 	*cores = 1;
 	return NVML_SUCCESS;
 }
-FAKE_EXPORT nvmlReturn_t nvmlDeviceGetUtilizationRates(nvmlDevice_t, nvmlUtilization_t* util) {
+nvmlReturn_t nvmlDeviceGetUtilizationRates(nvmlDevice_t, nvmlUtilization_t* util) {
 	util->gpu = 0;
 	util->memory = 0;
 	return NVML_SUCCESS;
 }
-FAKE_EXPORT nvmlReturn_t nvmlDeviceGetMemoryInfo(nvmlDevice_t, nvmlMemory_t* memory) {
+nvmlReturn_t nvmlDeviceGetMemoryInfo(nvmlDevice_t, nvmlMemory_t* memory) {
 	memory->total = 2'000'000'000;
 	memory->used = 0;
 	memory->free = memory->total;
 	return NVML_SUCCESS;
 }
 
-FAKE_EXPORT nvmlReturn_t
+nvmlReturn_t
 nvmlDeviceGetComputeRunningProcesses_v3(nvmlDevice_t device, unsigned int* count, nvmlProcessInfo_t* infos) {
 	auto& state = getDevice(device);
 	++state.processCalls;
@@ -117,7 +116,7 @@ nvmlDeviceGetComputeRunningProcesses_v3(nvmlDevice_t device, unsigned int* count
 }
 
 // Mirrors NVML: only samples newer than lastSeenTimeStamp are reported; a null buffer queries the required size.
-FAKE_EXPORT nvmlReturn_t nvmlDeviceGetProcessUtilization(
+nvmlReturn_t nvmlDeviceGetProcessUtilization(
 		nvmlDevice_t device, nvmlProcessUtilizationSample_t* samples, unsigned int* count, unsigned long long lastSeen
 ) {
 	auto& state = getDevice(device);
@@ -147,3 +146,4 @@ FAKE_EXPORT nvmlReturn_t nvmlDeviceGetProcessUtilization(
 	std::copy(fresh.begin(), fresh.end(), samples);
 	return NVML_SUCCESS;
 }
+} // extern "C"

@@ -95,6 +95,31 @@ TEST_CASE("Git Stats", "[Archive]") {
 	}
 }
 
+TEST_CASE("Git Stats works when only a subdirectory of the repository is present", "[DevContainer]") {
+	// Mimics project/.git with only project/dir1 mounted: files of the repository outside of dir1 do not exist.
+	MockFolder folder{"tirex-tests-subdir"};
+	std::filesystem::create_directory(folder.path() / "dir1");
+	folder.addFile({.relpath = "a.txt", .stageInGit = true, .commitToGit = true, .content = "file a"});
+	folder.addFile({.relpath = "e.txt", .stageInGit = true, .commitToGit = true, .content = "file e"});
+	folder.addFile({.relpath = "e.txt", .stageInGit = true, .commitToGit = false, .content = "modified e"});
+	folder.addFile({.relpath = "dir1/b.txt", .stageInGit = true, .commitToGit = true, .content = "file b"});
+	std::filesystem::remove(folder.path() / "a.txt");
+	std::filesystem::remove(folder.path() / "e.txt");
+
+	CWDScopeGuard cwdguard{folder.path() / "dir1"};
+	GitStats stats{TrackingTarget{}};
+	stats.requestMeasures(
+			{tirexMeasure::TIREX_GIT_IS_REPO, tirexMeasure::TIREX_GIT_HASH, tirexMeasure::TIREX_GIT_ROOT,
+			 tirexMeasure::TIREX_GIT_ARCHIVE_PATH, tirexMeasure::TIREX_GIT_UNCOMMITTED_CHANGES}
+	);
+	auto info = stats.getInfo();
+
+	REQUIRE(info.find(tirexMeasure::TIREX_GIT_ROOT) != info.end());
+	auto& entry = info[tirexMeasure::TIREX_GIT_ROOT];
+	REQUIRE(std::holds_alternative<std::string>(entry));
+	CHECK(std::filesystem::canonical({std::get<std::string>(entry)}) == std::filesystem::canonical(folder.path()));
+}
+
 #if defined(__linux__)
 TEST_CASE("Git Stats tracks the target process's repository, not the caller's", "[TrackingTarget]") {
 	MockFolder folder{"tirex-tests-target"};
@@ -122,7 +147,7 @@ TEST_CASE("Git Stats tracks the target process's repository, not the caller's", 
 	REQUIRE(read(syncPipe[0], &signal, 1) == 1);
 	close(syncPipe[0]);
 
-	GitStats stats{TrackingTarget{.pid = child}};
+	GitStats stats{TrackingTarget{child}};
 	stats.requestMeasures({tirexMeasure::TIREX_GIT_ROOT});
 	auto info = stats.getInfo();
 
