@@ -15,6 +15,8 @@
 #define CONVERTIBLE_TO_PAIR_CONCEPT
 #endif
 
+#include <algorithm>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -22,6 +24,7 @@
 #include <set>
 #include <string>
 #include <variant>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -59,11 +62,40 @@ namespace tirex {
 	/**
 	 * @brief Identifies which process(es) a tracking session should measure.
 	 * @details Decoupled from the public tirexTrackingConf so internal code doesn't depend on the exact public C struct
-	 * layout. Most providers are not process-specific and can simply ignore it.
+	 * layout. Most providers are not process-specific and can simply ignore it. It is neither copyable nor movable;
+	 * providers must take it by reference and the owner must keep it alive for as long as the providers exist.
 	 */
-	struct TrackingTarget {
-		int64_t pid = TIREX_PID_SELF;
-		bool trackSubprocesses = false;
+	class TrackingTarget {
+	private:
+		std::vector<int64_t> pids; /**< Sorted PIDs of the tracked processes as of the last updateTrackedPids(). */
+
+	public:
+		const int64_t pid;
+		const bool trackSubprocesses;
+
+		/** @brief Creates the target and resolves the tracked PIDs once (see updateTrackedPids()). */
+		explicit TrackingTarget(int64_t pid = TIREX_PID_SELF, bool trackSubprocesses = false);
+		~TrackingTarget() = default;
+		TrackingTarget(const TrackingTarget&) = delete;
+		TrackingTarget& operator=(const TrackingTarget&) = delete;
+		TrackingTarget(TrackingTarget&&) = delete;
+		TrackingTarget& operator=(TrackingTarget&&) = delete;
+
+		/**
+		 * @brief Refreshes the tracked PIDs: the target process and, if trackSubprocesses is set, all its descendants.
+		 * @details Walks the process tree once and reuses the internal buffer. Must be called once per polling tick
+		 * before the providers are stepped. Not thread safe.
+		 */
+		void updateTrackedPids();
+
+		/**
+		 * @brief The sorted PIDs of the tracked processes as of the last updateTrackedPids().
+		 * @details Not thread safe: the reference is invalidated by the next call to updateTrackedPids().
+		 */
+		const std::vector<int64_t>& trackedPids() const noexcept { return pids; }
+
+		/** @brief Whether \p pid was part of the tracked processes as of the last updateTrackedPids(). */
+		bool isProcessTracked(int64_t pid) const noexcept { return std::binary_search(pids.begin(), pids.end(), pid); }
 	};
 
 	class StatsProvider {

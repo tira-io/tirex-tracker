@@ -1,6 +1,7 @@
 #include "provider.hpp"
 
 #include "../../logging.hpp"
+#include "../utils/osutils.hpp"
 
 #include "devcontainerstats.hpp"
 #include "energystats.hpp"
@@ -32,7 +33,7 @@ const std::map<std::string, tirex::ProviderEntry> tirex::providers{
 		 {[](const TrackingTarget& target) { return std::make_unique<GitStats>(target); }, GitStats::measures,
 		  GitStats::version, GitStats::description}},
 		{"gpu",
-		 {[](const TrackingTarget&) { return std::make_unique<NVMLStats>(); }, NVMLStats::measures, NVMLStats::version,
+		 {[](const TrackingTarget& target) { return std::make_unique<NVMLStats>(target); }, NVMLStats::measures, NVMLStats::version,
 		  NVMLStats::description}},
 		{"temperature",
 		 {[](const TrackingTarget&) { return std::make_unique<TemperatureStats>(); }, TemperatureStats::measures,
@@ -59,6 +60,19 @@ std::set<tirexMeasure> tirex::initProviders(
 		measures = std::move(diff);
 	}
 	return measures;
+}
+
+TrackingTarget::TrackingTarget(int64_t pid, bool trackSubprocesses) : pid(pid), trackSubprocesses(trackSubprocesses) {
+	updateTrackedPids();
+}
+
+void TrackingTarget::updateTrackedPids() {
+	if (trackSubprocesses) {
+		tirex::utils::discoverProcessTree(pid, pids);
+	} else {
+		pids.assign(1, tirex::utils::resolvePid(pid));
+	}
+	std::sort(pids.begin(), pids.end());
 }
 
 void StatsProvider::requestMeasures(const std::set<tirexMeasure>& measures) noexcept {

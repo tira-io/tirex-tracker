@@ -154,6 +154,7 @@ namespace tirex {
 
 		unsigned getCPUUtilization();
 #endif
+		std::vector<int64_t> treeBuffer; /**< @brief Reused across calls to discoverProcessTree(). */
 
 	public:
 		explicit SystemStats(const TrackingTarget& target);

@@ -113,7 +113,7 @@ GPU measures require an NVIDIA GPU and NVML support. `TIREX_GPU_SUPPORTED` is al
 | `TIREX_GPU_MODEL_NAME` | static | GPU model name. | `NVIDIA GeForce RTX 2060` |
 | `TIREX_GPU_NUM_CORES` | static | Number of GPU shader cores. | `1920` |
 | `TIREX_GPU_VRAM_AVAILABLE_SYSTEM_MB` | static | Total GPU VRAM in MB. | `6442` |
-| `TIREX_GPU_USED_PROCESS_PERCENT` | dynamic | GPU utilization of the tracked process (%). | `{"max": 95, "avg": 60, …}` |
+| `TIREX_GPU_USED_PROCESS_PERCENT` | dynamic | GPU utilization of the tracked process (%), summed over all GPUs (so it can exceed 100 on multi-GPU systems). | `{"max": 95, "avg": 60, …}` |
 | `TIREX_GPU_USED_SYSTEM_PERCENT` | dynamic | GPU utilization of the entire system (%). | `{"max": 95, "avg": 60, …}` |
 | `TIREX_GPU_VRAM_USED_PROCESS_MB` | dynamic | VRAM used by the tracked process (MB). | `{"max": 1557, "avg": 1200, …}` |
 | `TIREX_GPU_VRAM_USED_SYSTEM_MB` | dynamic | VRAM used by the entire system (MB). | `{"max": 1557, "avg": 1200, …}` |

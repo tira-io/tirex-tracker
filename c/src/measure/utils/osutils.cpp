@@ -120,13 +120,24 @@ std::optional<fs::path> tirex::utils::getProcessWorkingDirectory(int64_t pid) {
 }
 #endif
 
+int64_t tirex::utils::resolvePid(int64_t pid) {
+	if (pid != TIREX_PID_SELF)
+		return pid;
+#if defined(_WINDOWS) || defined(_WIN32) || defined(WIN32)
+	return static_cast<int64_t>(GetCurrentProcessId());
+#else
+	return static_cast<int64_t>(getpid());
+#endif
+}
+
 namespace {
 	/** @brief BFS from `root` over a fully-built parent -> children adjacency map, always including \p root itself
 	 * (even if it has no entry in \p childrenOf , e.g. because it could not be found by the caller's platform-specific
 	 * scan). Shared by every platform's discoverProcessTree() once it has built the map its own way. */
-	std::vector<int64_t>
-	collectTree(int64_t root, const std::unordered_map<int64_t, std::vector<int64_t>>& childrenOf) {
-		std::vector<int64_t> tree;
+	void collectTree(
+			int64_t root, const std::unordered_map<int64_t, std::vector<int64_t>>& childrenOf,
+			std::vector<int64_t>& tree
+	) {
 		std::unordered_set<int64_t> seen{root};
 		std::queue<int64_t> pending;
 		pending.push(root);
@@ -142,7 +153,6 @@ namespace {
 					pending.push(child);
 			}
 		}
-		return tree;
 	}
 } // namespace
 
@@ -168,7 +178,8 @@ namespace {
 	}
 } // namespace
 
-std::vector<int64_t> tirex::utils::discoverProcessTree(int64_t root) {
+void tirex::utils::discoverProcessTree(int64_t root, std::vector<int64_t>& buffer) {
+	buffer.clear();
 	if (root == TIREX_PID_SELF)
 		root = getpid();
 
@@ -183,7 +194,7 @@ std::vector<int64_t> tirex::utils::discoverProcessTree(int64_t root) {
 		if (auto ppid = parentIfThreadGroupLeader(std::stoll(name)))
 			childrenOf[*ppid].push_back(std::stoll(name));
 	}
-	return collectTree(root, childrenOf);
+	collectTree(root, childrenOf, buffer);
 }
 #elif defined(__APPLE__)
 namespace {
@@ -207,34 +218,35 @@ namespace {
 	}
 } // namespace
 
-std::vector<int64_t> tirex::utils::discoverProcessTree(int64_t root) {
+void tirex::utils::discoverProcessTree(int64_t root, std::vector<int64_t>& buffer) {
+	buffer.clear();
 	if (root == TIREX_PID_SELF)
 		root = getpid();
 
-	std::vector<int64_t> tree;
 	std::unordered_set<int64_t> seen{root};
 	std::queue<int64_t> pending;
 	pending.push(root);
 	while (!pending.empty()) {
 		int64_t current = pending.front();
 		pending.pop();
-		tree.push_back(current);
+		buffer.push_back(current);
 		for (int64_t child : getChildPids(current)) {
 			if (seen.insert(child).second)
 				pending.push(child);
 		}
 	}
-	return tree;
 }
 #elif defined(_WINDOWS) || defined(_WIN32) || defined(WIN32)
-std::vector<int64_t> tirex::utils::discoverProcessTree(int64_t root) {
+void tirex::utils::discoverProcessTree(int64_t root, std::vector<int64_t>& buffer) {
+	buffer.clear();
 	if (root == TIREX_PID_SELF)
 		root = static_cast<int64_t>(GetCurrentProcessId());
 
 	HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
 	if (snapshot == INVALID_HANDLE_VALUE) {
 		tirex::log::error("osutils", "Failed to snapshot the system's process list");
-		return {root};
+		buffer.push_back(root);
+		return;
 	}
 
 	// Windows PIDs are reused once a process exits, and th32ParentProcessID is not cleared or validated when the
@@ -253,6 +265,6 @@ std::vector<int64_t> tirex::utils::discoverProcessTree(int64_t root) {
 	}
 	CloseHandle(snapshot);
 
-	return collectTree(root, childrenOf);
+	collectTree(root, childrenOf, buffer);
 }
 #endif

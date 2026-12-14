@@ -17,6 +17,11 @@ namespace tirex::utils {
 	std::optional<std::filesystem::path> getProcessWorkingDirectory(int64_t pid);
 
 	/**
+	 * @brief Resolves TIREX_PID_SELF to the PID of the calling process; any other value is returned unchanged.
+	 */
+	int64_t resolvePid(int64_t pid);
+
+	/**
 	 * @brief Discovers every process in the tree rooted at (and including) \p root , as of the moment this function is
 	 * called.
 	 * @details Best-effort and inherently racy: processes can be created or exit between this scan and the caller using
@@ -32,9 +37,10 @@ namespace tirex::utils {
 	 * thread's entry. Windows/macOS process enumeration APIs do not expose threads this way, but the filter is applied
 	 * uniformly for a single documented contract across platforms.
 	 * @param root the root of the process tree to discover.
-	 * @return every thread-group leader in the tree rooted at \p root , including \p root itself.
+	 * @param[out] buffer cleared and then filled with every thread-group leader in the tree rooted at \p root ,
+	 * including \p root itself. Passing the same buffer on repeated calls avoids reallocations.
 	 */
-	std::vector<int64_t> discoverProcessTree(int64_t root);
+	void discoverProcessTree(int64_t root, std::vector<int64_t>& buffer);
 } // namespace tirex::utils
 
 #endif
